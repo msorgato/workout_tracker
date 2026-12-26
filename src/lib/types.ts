@@ -44,6 +44,8 @@ export interface SessionExercise {
 }
 
 export interface Session {
+  revision?: number
+  appliedSubmissionIds?: string[]
   id: string
   startedAt: number
   endedAt: number | null

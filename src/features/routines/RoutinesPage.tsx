@@ -1,3 +1,4 @@
+import { SessionStatus } from '../session/SessionStatus'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
@@ -11,7 +12,8 @@ import { useRoutines } from './useRoutines'
 
 export function RoutinesPage({ uid }: { uid: string }) {
   const { routines, loading, addRoutine, editRoutine, removeRoutine } = useRoutines(uid)
-  const { startFromRoutine, startFree } = useSession()
+  const { startFromRoutine, startFree, session, loading: checking, error } = useSession()
+  const blocked = checking || !!error || !!session
   const [editingRoutine, setEditingRoutine] = useState<Routine | 'new' | null>(null)
   const [importingCsv, setImportingCsv] = useState(false)
   const navigate = useNavigate()
@@ -71,8 +73,22 @@ export function RoutinesPage({ uid }: { uid: string }) {
           </Button>
         }
       />
+      <SessionStatus />
+      {session && (
+        <section className="rounded-card bg-surface p-4">
+          <h2>{session.routineName ?? 'Sessione libera'}</h2>
+          <p>
+            {new Date(session.startedAt).toLocaleString('it-IT')} -{' '}
+            {session.exercises.reduce((n, e) => n + e.sets.length, 0)} serie
+          </p>
+          <p>Termina questo allenamento prima di iniziarne un altro.</p>
+          <Button variant="primary" fullWidth onClick={() => navigate('/session')}>
+            Riprendi
+          </Button>
+        </section>
+      )}
       <div className="grid grid-cols-2 gap-2">
-        <Button icon="flame" onClick={handleStartFreeSession}>
+        <Button disabled={blocked} icon="flame" onClick={handleStartFreeSession}>
           Sessione libera
         </Button>
         <Button icon="upload" onClick={() => setImportingCsv(true)}>
@@ -80,6 +96,7 @@ export function RoutinesPage({ uid }: { uid: string }) {
         </Button>
       </div>
       <RoutineList
+        blocked={blocked}
         routines={routines}
         loading={loading}
         onEdit={setEditingRoutine}

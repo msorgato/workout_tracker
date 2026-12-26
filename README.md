@@ -74,3 +74,12 @@ Il deploy usa Firebase Hosting con i workflow GitHub Actions generati da
 La build in CI legge la config Firebase da GitHub Actions Variables (Settings → Secrets and
 variables → Actions → Variables), non da secrets: la Firebase web config non è sensibile per
 design (vedi `workout-tracker-spec.md`).
+
+## Riprendere un allenamento
+
+Apri Routine e scegli **Riprendi**. Termina la sessione prima di iniziarne una nuova.
+Una serie salvata su Firestore si ritrova anche da un altro dispositivo con lo stesso account.
+Se chiudi durante il salvataggio, riapri online nello stesso browser e profilo, senza cancellare
+i dati del sito. Gli invii temporanei vengono ritentati e rimossi dopo la conferma.
+Se il browser blocca lo spazio locale, mantieni aperta la pagina fino alla conferma.
+Serve comunque una connessione. I valori mai inviati e il countdown non vengono recuperati.

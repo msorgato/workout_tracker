@@ -5,6 +5,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import type { Routine } from '../../lib/types'
 
 interface RoutineListProps {
+  blocked: boolean
   routines: Routine[]
   loading: boolean
   onEdit: (routine: Routine) => void
@@ -14,6 +15,7 @@ interface RoutineListProps {
 }
 
 export function RoutineList({
+  blocked,
   routines,
   loading,
   onEdit,
@@ -83,6 +85,7 @@ export function RoutineList({
                 <Button
                   variant="primary"
                   size="lg"
+                  disabled={blocked}
                   icon="play"
                   fullWidth
                   onClick={() => onStartSession(routine)}

@@ -46,3 +46,15 @@ export function getSetProgress(
     extraCount: Math.max(0, done - target),
   }
 }
+
+export function nextSetInputs(
+  exercise: Pick<SessionExercise, 'sets' | 'targetWeight'>,
+  weight?: string,
+  reps?: string,
+) {
+  const last = exercise.sets.at(-1)
+  return {
+    weightValue: weight ?? (last?.weight ?? exercise.targetWeight)?.toString() ?? '',
+    repsValue: reps ?? last?.reps.toString() ?? '',
+  }
+}

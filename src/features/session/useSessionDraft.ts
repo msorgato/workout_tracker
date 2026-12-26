@@ -65,6 +65,15 @@ export function useSessionDraft(sessionId: string | undefined) {
     repsInputs: draft.repsInputs,
     extraUnlocked: draft.extraUnlocked,
     setRestFor,
+    clearSetInputs(index: number) {
+      setDraft((current) => {
+        const weightInputs = { ...current.weightInputs }
+        const repsInputs = { ...current.repsInputs }
+        delete weightInputs[index]
+        delete repsInputs[index]
+        return { ...current, weightInputs, repsInputs }
+      })
+    },
     setWeightInputs,
     setRepsInputs,
     setExtraUnlocked,

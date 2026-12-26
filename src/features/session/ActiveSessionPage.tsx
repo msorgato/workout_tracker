@@ -1,3 +1,4 @@
+import { SessionStatus } from './SessionStatus'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ExerciseAutocomplete } from '../../components/ExerciseAutocomplete'
@@ -25,7 +26,7 @@ import type { SetValues } from './editSets'
 import { SaveAsRoutineCard } from './SaveAsRoutineCard'
 import { listCompletedSessions } from './sessionsApi'
 import { SetRow } from './SetRow'
-import { getSetProgress } from './setProgress'
+import { getSetProgress, nextSetInputs } from './setProgress'
 import { routineDraftFromSession } from './sessionToRoutine'
 import { UpdateRoutineCard } from './UpdateRoutineCard'
 
@@ -45,6 +46,10 @@ const TIMER_DOCK_HEIGHT = '6rem'
 export function ActiveSessionPage({ uid, onDone }: ActiveSessionPageProps) {
   const {
     session,
+    loading,
+    error,
+    pending,
+    finishing: closing,
     startFree,
     addExercise,
     completeSet,
@@ -56,6 +61,7 @@ export function ActiveSessionPage({ uid, onDone }: ActiveSessionPageProps) {
     finishSession,
     restFor,
     setRestFor,
+    clearSetInputs,
     weightInputs,
     setWeightInputs,
     repsInputs,
@@ -121,10 +127,18 @@ export function ActiveSessionPage({ uid, onDone }: ActiveSessionPageProps) {
     return <SessionSummaryScreen summary={summary} onClose={onDone} actions={actions} />
   }
 
+  if (!session && (loading || error))
+    return (
+      <>
+        <PageHeader title="Sessione" />
+        <SessionStatus />
+      </>
+    )
   if (!session) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Sessione" />
+        <SessionStatus />
         <EmptyState
           icon="dumbbell"
           message="Nessuna sessione attiva. Parti da una routine o allenati liberamente."
@@ -142,14 +156,19 @@ export function ActiveSessionPage({ uid, onDone }: ActiveSessionPageProps) {
     )
   }
 
-  async function handleCompleteSet(exerciseIndex: number, restSeconds: number) {
-    const targetWeight = session!.exercises[exerciseIndex]?.targetWeight
-    const weight = parseDecimal(weightInputs[exerciseIndex] ?? targetWeight?.toString() ?? '')
-    const reps = parseDecimal(repsInputs[exerciseIndex] ?? '')
+  function handleCompleteSet(
+    exerciseIndex: number,
+    restSeconds: number,
+    weightValue: string,
+    repsValue: string,
+  ) {
+    const weight = parseDecimal(weightValue)
+    const reps = parseDecimal(repsValue)
     const exercise = session!.exercises[exerciseIndex]
     const completesExercise =
       typeof exercise.targetSets === 'number' && exercise.sets.length + 1 === exercise.targetSets
-    await completeSet(exerciseIndex, { weight, reps, restSeconds })
+    if (!completeSet(exerciseIndex, { weight, reps, restSeconds })) return
+    clearSetInputs(exerciseIndex)
     setRestFor({ exerciseIndex, seconds: restSeconds, deadline: Date.now() + restSeconds * 1000 })
 
     const newPops = [{ id: ++popIdRef.current, exerciseIndex, amount: XP_PER_SET }]
@@ -210,7 +229,10 @@ export function ActiveSessionPage({ uid, onDone }: ActiveSessionPageProps) {
       before = null
     }
     try {
-      await finishSession()
+      if (!(await finishSession())) {
+        setFinishing(false)
+        return
+      }
     } catch (error) {
       setFinishing(false)
       throw error
@@ -237,177 +259,191 @@ export function ActiveSessionPage({ uid, onDone }: ActiveSessionPageProps) {
         toolbar={
           <>
             <XpChip xp={sessionXp(session, { concluded: false })} />
-            <Button variant="secondary" onClick={handleFinish} disabled={finishing}>
+            <Button
+              variant="secondary"
+              onClick={handleFinish}
+              disabled={finishing || pending || closing || !!error}
+            >
               Termina
             </Button>
           </>
         }
       />
+      <SessionStatus />
+      <fieldset disabled={closing || finishing} className="flex min-w-0 flex-col gap-4">
+        {' '}
+        <ul className="flex flex-col gap-3">
+          {session.exercises.map((exercise, index) => {
+            const { weightValue, repsValue } = nextSetInputs(
+              exercise,
+              weightInputs[index],
+              repsInputs[index],
+            )
+            const restSeconds = exercise.targetRestSeconds ?? DEFAULT_REST_SECONDS
+            const isResting = restFor?.exerciseIndex === index
+            const progress = getSetProgress(exercise, extraUnlocked[index] ?? false)
 
-      <ul className="flex flex-col gap-3">
-        {session.exercises.map((exercise, index) => {
-          const weightValue = weightInputs[index] ?? exercise.targetWeight?.toString() ?? ''
-          const repsValue = repsInputs[index] ?? ''
-          const restSeconds = exercise.targetRestSeconds ?? DEFAULT_REST_SECONDS
-          const isResting = restFor?.exerciseIndex === index
-          const progress = getSetProgress(exercise, extraUnlocked[index] ?? false)
-
-          return (
-            <li key={`${exercise.exerciseId}-${index}`}>
-              <Card glow={isResting} className="relative flex flex-col gap-4">
-                <div className="pointer-events-none absolute right-4 top-14 z-10 flex flex-col items-end gap-1">
-                  {pops
-                    .filter((pop) => pop.exerciseIndex === index)
-                    .map((pop) => (
-                      <XpPop key={pop.id} amount={pop.amount} onDone={() => removePop(pop.id)} />
-                    ))}
-                </div>
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="min-w-0 font-display text-2xl font-bold uppercase tracking-wide text-text">
-                    {exercise.exerciseName}
-                  </h2>
-                  {progress.target !== undefined && (
-                    <span
-                      className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold tabular-nums ${
-                        progress.isComplete
-                          ? 'bg-accent text-accent-contrast'
-                          : 'bg-surface text-text-muted'
-                      } ${poppedBadge === index ? 'animate-badge-pop' : ''}`}
-                    >
-                      {progress.isComplete && <Icon name="check" size={14} />}
-                      {progress.isComplete ? 'Completato ' : 'Serie '}
-                      {progress.done}/{progress.target}
-                      {progress.extraCount > 0 && ' · extra'}
-                    </span>
-                  )}
-                </div>
-
-                <TipsPanel
-                  exerciseId={exercise.exerciseId}
-                  exerciseName={exercise.exerciseName}
-                  personalTips={exerciseTips.tipsByExercise.get(exercise.exerciseId) ?? []}
-                  error={exerciseTips.error}
-                  onAdd={exerciseTips.addTip}
-                  onUpdate={exerciseTips.updateTip}
-                  onDelete={exerciseTips.deleteTip}
-                />
-
-                {exercise.sets.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <ul className="flex flex-col gap-1">
-                      {exercise.sets.map((set, setIndex) => (
-                        <SetRow
-                          key={set.setNumber}
-                          set={set}
-                          isLast={setIndex === exercise.sets.length - 1}
-                          isExtra={progress.target !== undefined && set.setNumber > progress.target}
-                          flash={
-                            lastAddedSet?.exerciseIndex === index &&
-                            lastAddedSet.setNumber === set.setNumber
-                          }
-                          editing={editing?.exerciseIndex === index && editing.setIndex === setIndex}
-                          onStartEdit={() => setEditing({ exerciseIndex: index, setIndex })}
-                          onSave={(values) => handleSaveSet(index, setIndex, values)}
-                          onCancel={() => setEditing(null)}
-                          onDelete={() => handleDeleteSet(index, setIndex)}
-                        />
+            return (
+              <li key={`${exercise.exerciseId}-${index}`}>
+                <Card glow={isResting} className="relative flex flex-col gap-4">
+                  <div className="pointer-events-none absolute right-4 top-14 z-10 flex flex-col items-end gap-1">
+                    {pops
+                      .filter((pop) => pop.exerciseIndex === index)
+                      .map((pop) => (
+                        <XpPop key={pop.id} amount={pop.amount} onDone={() => removePop(pop.id)} />
                       ))}
-                    </ul>
-                    <p className="text-xs text-text-muted">Tocca una serie per modificarla.</p>
                   </div>
-                )}
-
-                {undo?.exerciseIndex === index && (
-                  <div
-                    role="status"
-                    className="flex items-center justify-between gap-3 rounded-lg bg-surface px-3 py-1 text-sm text-text-muted"
-                  >
-                    <span>Serie {undo.set.setNumber} eliminata</span>
-                    <Button onClick={handleUndoDelete}>Annulla</Button>
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="min-w-0 font-display text-2xl font-bold uppercase tracking-wide text-text">
+                      {exercise.exerciseName}
+                    </h2>
+                    {progress.target !== undefined && (
+                      <span
+                        className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold tabular-nums ${
+                          progress.isComplete
+                            ? 'bg-accent text-accent-contrast'
+                            : 'bg-surface text-text-muted'
+                        } ${poppedBadge === index ? 'animate-badge-pop' : ''}`}
+                      >
+                        {progress.isComplete && <Icon name="check" size={14} />}
+                        {progress.isComplete ? 'Completato ' : 'Serie '}
+                        {progress.done}/{progress.target}
+                        {progress.extraCount > 0 && ' · extra'}
+                      </span>
+                    )}
                   </div>
-                )}
 
-                {!progress.canLogSet ? (
-                  <Button
-                    icon="plus"
-                    fullWidth
-                    onClick={() => setExtraUnlocked((current) => ({ ...current, [index]: true }))}
-                  >
-                    Aggiungi serie extra
-                  </Button>
-                ) : (
-                  <>
-                    <div className="flex flex-col gap-3">
-                      <Stepper
-                        label="Peso"
-                        unit="kg"
-                        decimal
-                        step={WEIGHT_STEP}
-                        value={weightValue}
-                        onChange={(value) =>
-                          setWeightInputs((current) => ({ ...current, [index]: value }))
-                        }
-                      />
-                      <Stepper
-                        label="Reps"
-                        step={REPS_STEP}
-                        value={repsValue}
-                        onChange={(value) =>
-                          setRepsInputs((current) => ({ ...current, [index]: value }))
-                        }
-                      />
+                  <TipsPanel
+                    exerciseId={exercise.exerciseId}
+                    exerciseName={exercise.exerciseName}
+                    personalTips={exerciseTips.tipsByExercise.get(exercise.exerciseId) ?? []}
+                    error={exerciseTips.error}
+                    onAdd={exerciseTips.addTip}
+                    onUpdate={exerciseTips.updateTip}
+                    onDelete={exerciseTips.deleteTip}
+                  />
+
+                  {exercise.sets.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <ul className="flex flex-col gap-1">
+                        {exercise.sets.map((set, setIndex) => (
+                          <SetRow
+                            key={set.setNumber}
+                            set={set}
+                            isLast={setIndex === exercise.sets.length - 1}
+                            isExtra={
+                              progress.target !== undefined && set.setNumber > progress.target
+                            }
+                            flash={
+                              lastAddedSet?.exerciseIndex === index &&
+                              lastAddedSet.setNumber === set.setNumber
+                            }
+                            editing={
+                              editing?.exerciseIndex === index && editing.setIndex === setIndex
+                            }
+                            onStartEdit={() => setEditing({ exerciseIndex: index, setIndex })}
+                            onSave={(values) => handleSaveSet(index, setIndex, values)}
+                            onCancel={() => setEditing(null)}
+                            onDelete={() => handleDeleteSet(index, setIndex)}
+                          />
+                        ))}
+                      </ul>
+                      <p className="text-xs text-text-muted">Tocca una serie per modificarla.</p>
                     </div>
+                  )}
 
-                    <label className="flex items-center justify-between gap-3 text-xs font-medium uppercase tracking-wider text-text-muted">
-                      Recupero (s)
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={restSeconds}
-                        onChange={(event) =>
-                          updateExerciseRestSeconds(index, Number(event.target.value))
-                        }
-                        className={`${inputClass} w-24 text-center`}
-                      />
-                    </label>
-
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      icon="check"
-                      fullWidth
-                      onClick={() => handleCompleteSet(index, restSeconds)}
+                  {undo?.exerciseIndex === index && (
+                    <div
+                      role="status"
+                      className="flex items-center justify-between gap-3 rounded-lg bg-surface px-3 py-1 text-sm text-text-muted"
                     >
-                      Serie {progress.nextSetNumber} completata
+                      <span>Serie {undo.set.setNumber} eliminata</span>
+                      <Button onClick={handleUndoDelete}>Annulla</Button>
+                    </div>
+                  )}
+
+                  {!progress.canLogSet ? (
+                    <Button
+                      icon="plus"
+                      fullWidth
+                      onClick={() => setExtraUnlocked((current) => ({ ...current, [index]: true }))}
+                    >
+                      Aggiungi serie extra
                     </Button>
-                  </>
-                )}
-              </Card>
-            </li>
-          )
-        })}
-      </ul>
+                  ) : (
+                    <>
+                      <div className="flex flex-col gap-3">
+                        <Stepper
+                          label="Peso"
+                          unit="kg"
+                          decimal
+                          step={WEIGHT_STEP}
+                          value={weightValue}
+                          onChange={(value) =>
+                            setWeightInputs((current) => ({ ...current, [index]: value }))
+                          }
+                        />
+                        <Stepper
+                          label="Reps"
+                          step={REPS_STEP}
+                          value={repsValue}
+                          onChange={(value) =>
+                            setRepsInputs((current) => ({ ...current, [index]: value }))
+                          }
+                        />
+                      </div>
 
-      <div>
-        <span className="mb-1 block text-xs font-medium uppercase tracking-wider text-text-muted">
-          Aggiungi esercizio
-        </span>
-        <ExerciseAutocomplete uid={uid} onSelect={addExercise} />
-      </div>
+                      <label className="flex items-center justify-between gap-3 text-xs font-medium uppercase tracking-wider text-text-muted">
+                        Recupero (s)
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          value={restSeconds}
+                          onChange={(event) =>
+                            updateExerciseRestSeconds(index, Number(event.target.value))
+                          }
+                          className={`${inputClass} w-24 text-center`}
+                        />
+                      </label>
 
-      <label className="block">
-        <span className="mb-1 block text-xs font-medium uppercase tracking-wider text-text-muted">
-          Note
-        </span>
-        <textarea
-          value={session.notes ?? ''}
-          onChange={(event) => updateNotes(event.target.value)}
-          className={`${inputClass} py-2`}
-          rows={2}
-        />
-      </label>
-
+                      <Button
+                        variant="primary"
+                        size="lg"
+                        icon="check"
+                        fullWidth
+                        disabled={pending || !!error}
+                        onClick={() =>
+                          handleCompleteSet(index, restSeconds, weightValue, repsValue)
+                        }
+                      >
+                        Serie {progress.nextSetNumber} completata
+                      </Button>
+                    </>
+                  )}
+                </Card>
+              </li>
+            )
+          })}
+        </ul>
+        <div>
+          <span className="mb-1 block text-xs font-medium uppercase tracking-wider text-text-muted">
+            Aggiungi esercizio
+          </span>
+          <ExerciseAutocomplete uid={uid} onSelect={addExercise} />
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium uppercase tracking-wider text-text-muted">
+            Note
+          </span>
+          <textarea
+            value={session.notes ?? ''}
+            onChange={(event) => updateNotes(event.target.value)}
+            className={`${inputClass} py-2`}
+            rows={2}
+          />
+        </label>
+      </fieldset>{' '}
       {restFor && (
         <div className="fixed inset-x-0 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+0.5rem)] z-20 mx-auto max-w-md px-4">
           <RestTimer
