@@ -51,6 +51,8 @@ context: |
   - Offline mode (service worker cache, Firestore offline persistence).
   - Charts, statistics, 1RM estimation, auto PRs, load progression suggestions.
   - User photo/image upload (requires Cloud Storage for Firebase → Blaze plan).
+githubCopilot:
+  cloudAgent: true
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
